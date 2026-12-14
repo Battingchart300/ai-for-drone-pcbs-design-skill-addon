@@ -5,7 +5,7 @@ description: Addon to ai-pcb-design-skill (REQUIRED, v1.2.1+) for civil FPV dron
 
 # ai-fpv-drone-pcbs-design-skill-addon
 
-**Version:** 0.0.1 — 2026-11-27
+**Version:** 0.1.0 — 2026-12-13
 
 **What it is:** an addon skill for designing civil FPV drone electronics — flight controller, ESCs, power distribution, batteries, video link, GPS and sensors — on top of `ai-pcb-design-skill`. It adds only the drone-specific parts: power domains, component compatibility, thermal budgets, firmware compatibility and civil-operation rules. Everything else (spec, schematic, layout, DRC, BOM, fab) comes from the base skill.
 
@@ -73,9 +73,9 @@ A conceptual design must never be presented as verified. A simulation result mus
 
 | Stage | Do | Gate |
 | --- | --- | --- |
-| D0. Requirements | Drone class, MTOM, flight time, range, camera, region (EU) | Spec passes all 4 validators, 0 errors. Human approves the spec. |
+| D0. Requirements | Drone class, MTOM, flight time, range, camera, region (EU) | Spec passes all 5 validators, 0 errors. Human approves the spec. |
 | D1. Architecture | Block diagram: FC + ESC + PDB + battery + video + GPS + sensors | Every part has MPN + datasheet + footprint. No part without a datasheet. |
-| D2. Power | Power domains, energy balance, wire/connector sizing (§6) | `power_check.py`: 0 errors. |
+| D2. Power | Power domains, energy balance, wire/connector sizing, flight time + TWR (§6) | `power_check.py` + `flight_check.py`: 0 errors. |
 | D3. Compatibility | Part, protocol and firmware matrix (§5, §7, §8) | `compatibility_check.py` + `firmware_check.py`: 0 errors. |
 | D4. Schematic | Draw per base §5.2 + module docs in `modules/` | Base ERC: 0 errors. Pin-by-pin check (§3.1): done. |
 | D5. Layout | Placement in passes, routing in batches (§3.2) | Continuous DRC, goal 0 errors. |
@@ -122,11 +122,12 @@ The drone spec is a JSON file (schema: `schemas/drone-spec.schema.json`, templat
 - `sensors`: list of type, part, bus.
 - `connectors`: list of name, type, max_current_a, mating.
 - `compliance`: region, regulation, class_mark, remote_id, operator_registered, max_altitude_m.
+- `flight` (optional, v0.1.0): hover_current_a OR hover_power_w, usable_ratio (default 0.8), min_flight_time_min (optional), max_thrust_per_motor_g, twr_warn_below / twr_fail_below (defaults 2.0 / 1.5). `battery.capacity_wh` may override the computed pack energy.
 
 Lint the spec before drawing anything:
 
 ```bash
-python scripts/run_all.py --spec examples/spec_5inch_freestyle.json
+python3 scripts/run_all.py --spec examples/spec_5inch_freestyle.json
 ```
 
 **Rule: nothing is drawn until the drone spec has 0 errors AND the base spec has 0 errors.**
@@ -166,6 +167,12 @@ Technical knowledge the skill uses: STM32, ESP32, ARM, RISC-V MCUs; UART, SPI, I
 - **Every consumer belongs to a domain.** VBAT (motors, ESC, VTX), 5 V (FC, GPS, camera, receiver), 9 V / 12 V where used. Each domain has a current budget; the sum of its consumers must fit. `power_check.py` enforces this.
 - **ESC voltage rating must cover the fully-charged battery.** A 6S battery needs an ESC rated for at least 25.2 V. An ESC rated for 4S (16.8 V) on a 6S battery is destroyed on plug-in.
 - **Motor total vs. battery:** the sum of all motors' max current must fit the battery max current. If it does not, either the battery is too small or the motors are too big.
+### 6.1 Flight time and thrust-to-weight (v0.1.0)
+
+- **Flight time is an estimate, hover only.** Pack energy = `battery.capacity_wh` when declared, else cells × 3.7 V (nominal) × capacity_mah / 1000. Hover power = `flight.hover_power_w`, else `flight.hover_current_a` × cells × 3.7 V. Minutes = Wh × usable_ratio / hover W × 60. `usable_ratio` defaults to 0.8 — landing with ~20 % left protects the LiPo; flying to empty kills packs and leaves no go-around margin. Real flight (climbs, wind, throttle punches, an old pack) varies; the estimate is a planning number, not a guarantee. Declare `flight.min_flight_time_min` and `flight_check.py` FAILs an estimate below it.
+- **Thrust-to-weight (TWR) = motors × `flight.max_thrust_per_motor_g` / `drone.mtom_g`.** Below **2.0:1** is a warning — 2:1 is the hard minimum for a controllable hover with recovery margin in wind; below **1.5:1** is an error — the craft can barely climb out of its own descent. Thresholds are overridable per spec (`twr_warn_below` / `twr_fail_below`, defaults in `scripts/config.json`). A 5-inch freestyle quad sits around 5:1; an inspection hexacopter around 2.4:1.
+- **The `flight` section is optional, but never silent.** No section = NOTE + SKIP (exit 0). A section without a hover input or without max thrust = WARNING UNKNOWN (that half was not checked). A section without `drone.mtom_g` = ERROR UNKNOWN. Bool/non-positive numbers are errors, as everywhere.
+
 - **BMS:** FPV freestyle quads normally have no BMS on board — the charger balances the pack. A BMS belongs on smart batteries and industrial packs: cell balancing, per-cell cutoff (2.8–3.6 V), over-current protection. When a BMS is present, its cell count must match the battery.
 
 ## 7. Firmware compatibility
@@ -186,7 +193,8 @@ Technical knowledge the skill uses: STM32, ESP32, ARM, RISC-V MCUs; UART, SPI, I
 - **ESC protocols:** PWM, OneShot125, Multishot, DShot150/300/600/1200. DShot1200 needs BLHeli_32 or AM32 firmware; BLHeli_S tops out at DShot600.
 - **ESC firmware:** BLHeli_S, BLHeli_32, AM32. The protocol must be allowed for the firmware (`compatibility_check.py`).
 - **Motor KV sanity:** 5-inch freestyle on 6S is typically 1500–2500 KV; on 4S 2300–2800 KV. An inspection hexacopter on 6S is typically 300–900 KV. A KV far outside the range is an error — check the motor datasheet.
-- **ESC continuous current is per channel.** Each motor's max current must fit one channel; the PDB must cover the motor total.
+- **ESC continuous current is per channel, with margin.** Each motor's max current must fit one channel **with at least 20 % headroom** (ESC rating ≥ 1.2× motor max, 20–30 % is the standard rule — an ESC run at its limit overheats); the PDB must cover the motor total. Burst rating must be ≥ continuous. `power_check.py` enforces all three (v0.0.3).
+- **Battery connector is part of the power budget.** Motor total vs connector continuous rating (XT30 30 A / XT60 60 A / XT90 90 A / XT150 150 A): over rating is a warning (short FPV bursts are normal), over 2× is an error. C-ratings are optimistic — above 90 % of battery max current, expect sag.
 
 ## 9. Video link — camera, VTX, VRX
 
@@ -253,10 +261,11 @@ A proposal for this addon listed 14 engines (Architecture, Component, Schematic,
 | Script | What it checks | Exit |
 | --- | --- | --- |
 | `scripts/require_base.py` | Base skill present, name exact, version >= 1.2.1 | 0 / 2 |
-| `scripts/power_check.py` | Battery, ESC voltage, motor/battery/PDB currents, power domains, BMS | 0 / 1 / 2 |
+| `scripts/power_check.py` | Battery, ESC voltage + current margin + burst, motor/battery/PDB/connector currents, power domains, BMS | 0 / 1 / 2 |
 | `scripts/compatibility_check.py` | Known parts, ESC protocol vs firmware, motor KV, VTX == VRX, connectors, EU rules | 0 / 1 / 2 |
 | `scripts/thermal_check.py` | Thermal budget per component | 0 / 1 / 2 |
 | `scripts/firmware_check.py` | Firmware vs MCU, gyro loop, DShot ceiling, GPS/telemetry support | 0 / 1 / 2 |
+| `scripts/flight_check.py` | Hover flight-time estimate + thrust-to-weight (optional `flight` section; absent = SKIP) | 0 / 1 / 2 |
 | `scripts/run_all.py` | All of the above, base skill first | 0 / 1 / 2 |
 
 All scripts: standard library only, exit 2 on setup problems (missing base skill, missing file, bad JSON root), clean errors, no tracebacks on bad input. A bool is never a number in any check.
@@ -272,6 +281,37 @@ This skill **cannot simulate**. It can only generate simulation inputs and call 
 - A simulation result is evidence only when the tool, the command and the output file are named. A simulation is not a flight test (§1).
 
 ## 20. Changelog
+
+### v0.1.0 — 2026-12-13
+
+- **New `flight_check.py`** (§6.1): hover flight-time estimate
+  (pack Wh × usable ratio / hover W; nominal 3.7 V/cell, usable
+  default 80 % so the pack lands with ~20 % left) with an
+  optional declared `min_flight_time_min` FAIL, and
+  thrust-to-weight = motors × max thrust per motor / MTOM
+  (FAIL below 1.5:1, WARN below 2.0:1 — 2:1 is the hard minimum
+  for a controllable hover). Optional `flight` spec section:
+  absent = NOTE + SKIP; missing hover/thrust input = WARNING
+  UNKNOWN, never silent; missing MTOM = ERROR UNKNOWN.
+- Both examples carry a `flight` section (5-inch ~3.5 min,
+  TWR 5.64:1; hex ~21.9 min, TWR 2.40:1) and PASS.
+- Tests 65 → 78, all green. `compatibility.json` tested with
+  base v1.4.0 (minimum stays >= 1.2.1).
+
+### v0.0.3 — 2026-12-13
+
+- **ESC margin rule in `power_check.py`**: ESC continuous rating
+  must be at least 1.2x the motor max current (20–30 % headroom
+  rule, `esc_margin_min` in config). A 30 A motor on a 32 A ESC
+  used to pass silently; now it FAILs.
+- **Burst rating checked**: `esc.burst_current_a` below the
+  continuous rating is a spec error (was never read before).
+- **Battery connector vs motor total**: warning over the
+  connector continuous rating, error over 2x (XT30 on a 120 A
+  build FAILs). Battery C-rating headroom warning above 90 %.
+- Tests 60 → 65, all green against base v1.3.0. The 5-inch
+  example now PASSes with 2 honest warnings (XT60 at 120 A
+  theoretical max, 92 % of battery C-rating).
 
 ### v0.0.1 — 2026-11-27 (first release)
 

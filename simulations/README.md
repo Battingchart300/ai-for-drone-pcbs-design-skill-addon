@@ -25,5 +25,5 @@ A missing tool is **never** a fake `PASS`. A gate that needs a simulation stays 
 A simulation result is evidence only when it names the tool, the exact command and the output file. A simulation is not a flight test — see SKILL.md §1 (maturity levels: conceptual / simulated / physically verified).
 
 ```bash
-python simulations/sim_status.py
+python3 simulations/sim_status.py
 ```

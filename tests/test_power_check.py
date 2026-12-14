@@ -110,3 +110,45 @@ def test_array_root_is_setup_error(tmp_path):
     r = run_check("power_check.py", str(p))
     assert r.returncode == 2
     assert "must be a JSON object" in r.stdout
+
+
+# --- v0.0.3: ESC margin, burst rating, battery connector ------------
+# Before v0.0.3 a 30 A motor on a 32 A ESC (6% margin) and a burst
+# rating below the continuous rating both passed silently.
+
+def test_esc_margin_too_small_fails(mutated):
+    p = mutated({"esc.continuous_current_a": 32})  # motors are 30 A
+    r = run_check("power_check.py", p)
+    assert r.returncode == 1, r.stdout
+    assert "margin" in r.stdout
+
+
+def test_esc_margin_exactly_20_percent_passes(mutated):
+    p = mutated({"esc.continuous_current_a": 36})  # 30 * 1.2 = 36
+    r = run_check("power_check.py", p)
+    assert r.returncode == 0, r.stdout
+
+
+def test_burst_below_continuous_fails(mutated):
+    p = mutated({"esc.burst_current_a": 40})  # continuous is 45
+    r = run_check("power_check.py", p)
+    assert r.returncode == 1, r.stdout
+    assert "burst" in r.stdout
+
+
+def test_battery_connector_way_overloaded_fails(mutated):
+    # XT30 (30 A) with 120 A of motors is over 2x the rating.
+    p = mutated({"connectors.0.type": "XT30",
+                 "connectors.0.max_current_a": 30})
+    r = run_check("power_check.py", p)
+    assert r.returncode == 1, r.stdout
+    assert "battery connector" in r.stdout
+
+
+def test_example_warnings_are_honest():
+    # The 5-inch example runs an XT60 (60 A) at 120 A theoretical
+    # max and 92% of the battery C-rating: PASS with warnings.
+    r = run_check("power_check.py", EXAMPLE_5IN)
+    assert r.returncode == 0, r.stdout
+    assert "XT60" in r.stdout
+    assert "C-ratings are optimistic" in r.stdout

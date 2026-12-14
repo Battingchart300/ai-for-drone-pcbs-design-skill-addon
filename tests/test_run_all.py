@@ -54,7 +54,7 @@ def test_examples_have_required_sections():
 def test_manifest_and_compatibility_versions():
     manifest = json.loads((ROOT / "manifest.json").read_text())
     compat = json.loads((ROOT / "compatibility.json").read_text())
-    assert manifest["version"] == "0.0.1"
+    assert manifest["version"] == "0.1.0"
     assert manifest["requires"]["ai-pcb-design-skill"] == ">=1.2.1"
     assert compat["hard_dependency"] is True
     assert compat["missing_base_exit_code"] == 2

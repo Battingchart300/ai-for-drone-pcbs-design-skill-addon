@@ -2,7 +2,7 @@
 """run_all.py — run every FPV addon check, base skill first.
 
 Order: require_base.py -> power_check.py -> compatibility_check.py
--> thermal_check.py -> firmware_check.py.
+-> thermal_check.py -> firmware_check.py -> flight_check.py.
 A missing kit script is a setup failure (exit 2), never a silent
 PASS — every step is verified to exist before it runs.
 Exit codes: 0 = all pass, 1 = a check failed, 2 = setup missing
@@ -22,7 +22,7 @@ CREDIT = "Made by PTS6845 — https://battingchart300.github.io"
 # Every script run_all depends on. Checked up front:
 # a missing check must FAIL, never silently pass.
 CHECKS = ["require_base.py", "power_check.py", "compatibility_check.py",
-          "thermal_check.py", "firmware_check.py"]
+          "thermal_check.py", "firmware_check.py", "flight_check.py"]
 
 
 def run(cmd, label):
@@ -56,7 +56,8 @@ def main():
         return code
 
     for script in ["power_check.py", "compatibility_check.py",
-                   "thermal_check.py", "firmware_check.py"]:
+                   "thermal_check.py", "firmware_check.py",
+                   "flight_check.py"]:
         label = script[:-3]
         code = run([py, str(HERE / script), "--spec", args.spec]
                    + base_args, label)
@@ -65,7 +66,8 @@ def main():
             return code
 
     print("Audit log: run_all=PASS (require_base, power_check, "
-          "compatibility_check, thermal_check, firmware_check), exit=0")
+          "compatibility_check, thermal_check, firmware_check, "
+          "flight_check), exit=0")
     return 0
 
 

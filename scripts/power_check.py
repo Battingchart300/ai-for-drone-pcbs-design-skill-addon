@@ -6,8 +6,13 @@ Checks:
      battery current = capacity_mah / 1000 * c_rating.
   2. ESC: max battery voltage (cells * 4.2 V) must not exceed the
      ESC voltage rating; each motor's max current must fit the
-     ESC continuous current (per channel).
-  3. Motors: total max current must fit the battery max current.
+     ESC continuous current (per channel) WITH margin
+     (config esc_margin_min, default 1.2x — the 20-30% headroom
+     rule); burst rating, when declared, must be >= continuous.
+  3. Motors: total max current must fit the battery max current
+     (warning above 90% of it — C-ratings are optimistic), and
+     the battery connector rating is compared with the motor
+     total (warning over rating, error over 2x rating).
   4. PDB: max current must cover the motor total.
   5. Power domains: every domain has a voltage and a current
      budget; the sum of its consumers must fit; a VBAT domain
@@ -95,6 +100,16 @@ def main():
     if not is_num(esc_cont) or esc_cont <= 0:
         rep.error(f"esc.continuous_current_a must be a positive number, "
                   f"got {esc_cont!r}")
+    esc_burst = esc.get("burst_current_a")
+    if esc_burst is not None:
+        if not is_num(esc_burst) or esc_burst <= 0:
+            rep.error(f"esc.burst_current_a must be a positive number, "
+                      f"got {esc_burst!r}")
+        elif is_num(esc_cont) and esc_burst < esc_cont:
+            rep.error(f"esc.burst_current_a {esc_burst} A is below the "
+                      f"continuous rating {esc_cont} A — a burst rating "
+                      f"lower than continuous is a spec error, check the "
+                      f"ESC datasheet")
     if is_unverified(esc.get("firmware")):
         rep.error("esc.firmware is UNVERIFIED — verify the ESC firmware")
 
@@ -117,10 +132,45 @@ def main():
         if is_num(esc_cont) and mc > esc_cont:
             rep.error(f"motor {ref}: max current {mc} A exceeds the ESC "
                       f"continuous current {esc_cont} A per channel")
+        elif is_num(esc_cont):
+            margin = cfg.get("esc_margin_min", 1.2)
+            if mc * margin > esc_cont:
+                rep.error(
+                    f"motor {ref}: max current {mc} A leaves under "
+                    f"{(margin - 1) * 100:.0f}% margin on the {esc_cont} A "
+                    f"ESC channel — size the ESC at least {margin}x the "
+                    f"motor max current (20-30% headroom rule); an ESC "
+                    f"run at its limit overheats on the first hot day")
     if motor_total > bat_max_a:
         rep.error(f"motors total max current {motor_total:.1f} A exceeds "
                   f"the battery max current {bat_max_a:.1f} A "
                   f"({capacity} mAh x {c_rating}C)")
+    elif motor_total > cfg.get("battery_headroom_warn_ratio", 0.9) * bat_max_a:
+        rep.warning(f"motors total {motor_total:.1f} A is over "
+                    f"{cfg.get('battery_headroom_warn_ratio', 0.9) * 100:.0f}% of "
+                    f"the battery max current {bat_max_a:.1f} A — C-ratings "
+                    f"are optimistic, expect voltage sag at full throttle")
+
+    connectors = spec.get("connectors")
+    if isinstance(connectors, list):
+        for c in connectors:
+            if not isinstance(c, dict) or c.get("mating") != "battery":
+                continue
+            rated = cfg.get("connector_max_a", {}).get(c.get("type"))
+            if not is_num(rated) or rated <= 0:
+                continue
+            factor = cfg.get("connector_overload_error_factor", 2)
+            if motor_total > factor * rated:
+                rep.error(f"battery connector {c.get('type')} is rated "
+                          f"{rated} A but motors total {motor_total:.1f} A "
+                          f"(over {factor}x the rating) — bigger connector "
+                          f"(XT60/XT90/XT150) or smaller motors")
+            elif motor_total > rated:
+                rep.warning(f"battery connector {c.get('type')} is rated "
+                            f"{rated} A continuous but motors total "
+                            f"{motor_total:.1f} A at full throttle — normal "
+                            f"for short FPV bursts, a problem for sustained "
+                            f"full throttle; check connector temperature")
 
     pdb = spec.get("pdb")
     if pdb is not None:

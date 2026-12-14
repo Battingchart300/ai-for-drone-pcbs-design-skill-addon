@@ -12,7 +12,7 @@ import math
 import sys
 from pathlib import Path
 
-VERSION = "0.0.1"
+VERSION = "0.1.0"
 CREDIT = "Made by PTS6845 — https://battingchart300.github.io"
 
 

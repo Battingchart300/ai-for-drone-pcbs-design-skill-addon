@@ -9,15 +9,17 @@ Python validators for the FPV drone addon. Standard library only.
 | `compatibility_check.py` | Known parts, ESC protocol vs firmware, motor KV, VTX == VRX, connectors, EU rules | 0 / 1 / 2 |
 | `thermal_check.py` | Thermal budget per component (ambient + power × theta × cooling factor) | 0 / 1 / 2 |
 | `firmware_check.py` | Firmware vs MCU, gyro loop, DShot ceiling, GPS/telemetry support | 0 / 1 / 2 |
+| `flight_check.py` | Hover flight-time estimate + thrust-to-weight (optional `flight` section; absent = SKIP, missing inputs = WARNING UNKNOWN) | 0 / 1 / 2 |
 | `run_all.py` | All of the above, base skill first | 0 / 1 / 2 |
 | `common.py` | Shared helpers (spec/config loading, bool-safe number checks, report) | — |
 
 Usage:
 
 ```bash
-python scripts/run_all.py --spec examples/spec_5inch_freestyle.json
-python scripts/run_all.py --spec examples/spec_hexacopter_inspection.json
-python scripts/power_check.py --spec <spec.json> [--base-skill <path>]
+python3 scripts/run_all.py --spec examples/spec_5inch_freestyle.json
+python3 scripts/run_all.py --spec examples/spec_hexacopter_inspection.json
+python3 scripts/power_check.py --spec <spec.json> [--base-skill <path>]
+python3 scripts/flight_check.py --spec <spec.json> [--base-skill <path>]
 ```
 
 The base skill is found automatically (sibling `../ai-pcb-design-skill`, `AI_PCB_SKILL_PATH`, or `--base-skill`). Without it every script exits `2` and runs no check.

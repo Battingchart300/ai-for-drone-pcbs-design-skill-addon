@@ -3,7 +3,7 @@
 pytest suite for the FPV drone addon. Run from the repo root with:
 
 ```bash
-PYTHONPATH=$HOME/.local/lib/python3.12/site-packages python3 -m pytest
+python3 -m pytest
 ```
 
 ## Files
